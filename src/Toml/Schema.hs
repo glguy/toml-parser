@@ -28,6 +28,7 @@ module Toml.Schema (
     failAt,
     getTable,
     setTable,
+    getTableAnn,
 
     -- ** Tables
     ParseTable,

@@ -27,6 +27,7 @@ module Toml.Schema.ParseTable (
     failTableAt,
     setTable,
     getTable,
+    getTableAnn,
     ) where
 
 import Control.Applicative (Alternative, empty)
@@ -121,8 +122,12 @@ pickKey xs =
                     liftMatcher (inKey k (c v))
 
         errCase =
-         do l <- ParseTable ask
+         do l <- getTableAnn
             case xs of
                 []        -> empty -- there's nothing a user can do here
                 [Key k _] -> failTableAt l ("missing key: " ++ show (prettySimpleKey k))
                 _         -> failTableAt l ("possible keys: " ++ intercalate ", " [show (prettySimpleKey k) | Key k _ <- xs])
+
+-- | Returns the annotation of the current table being matched.
+getTableAnn :: ParseTable l l
+getTableAnn = ParseTable ask

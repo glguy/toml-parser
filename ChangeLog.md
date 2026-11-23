@@ -1,5 +1,9 @@
 # Revision history for toml-parser
 
+## 2.0.3.0
+
+* Added `Toml.Schema.getTableAnn`.
+
 ## 2.0.2.0
 
 * Update for TOML 1.1.0
