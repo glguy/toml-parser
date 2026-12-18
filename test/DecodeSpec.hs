@@ -59,6 +59,16 @@ instance ToTable Fruit where
         ["physical"  .= p | Just p <- [mbp]] ++
         ["name"      .= n]
 
+data KeyThenExample = KeyThenExample String Int
+    deriving (Eq, Show)
+
+instance FromValue KeyThenExample where
+    fromValue = parseTableFromValue $
+        pickKey
+            [ KeyThen "choice" fromValue $ \choice ->
+                KeyThenExample choice <$> reqKey "sibling"
+            ]
+
 spec :: Spec
 spec =
  do let expect = Fruits [
@@ -136,3 +146,18 @@ spec =
         (decode "x =" :: Result String Fruits)
         `shouldBe`
         Failure ["1:4: parse error: unexpected end-of-input"]
+
+    it "continues parsing the table after a selected key" $
+        decode "choice = \"selected\"\nsibling = 42"
+        `shouldBe`
+        Success mempty (KeyThenExample "selected" 42)
+
+    it "attributes selected value errors to the selected key" $
+        (decode "choice = 1\nsibling = 42" :: Result String KeyThenExample)
+        `shouldBe`
+        Failure ["1:10: expected string but got integer in choice"]
+
+    it "attributes continuation errors to the containing table" $
+        (decode "choice = \"selected\"" :: Result String KeyThenExample)
+        `shouldBe`
+        Failure ["1:1: missing key: sibling in <top-level>"]

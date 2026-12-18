@@ -1,3 +1,5 @@
+{-# LANGUAGE GADTs #-}
+
 {-|
 Module      : Toml.Schema.ParseTable
 Description : A type for matching keys out of a table
@@ -93,14 +95,30 @@ failTableAt :: l -> String -> ParseTable l a
 failTableAt l = liftMatcher . failAt l
 
 -- | Key and value matching function
-data KeyAlt l a
-    = Key Text (Value' l -> Matcher l a) -- ^ pick alternative based on key match
-    | Else (Matcher l a) -- ^ default case when no previous cases matched
+data KeyAlt l a where
+    -- | Pick an alternative and parse its value under the selected key's scope.
+    Key :: Text -> (Value' l -> Matcher l a) -> KeyAlt l a
+
+    -- | Pick an alternative, parse its value under the selected key's scope,
+    -- then continue parsing sibling keys in the containing table's scope.
+    KeyThen ::
+        Text ->
+        (Value' l -> Matcher l b) ->
+        (b -> ParseTable l a) ->
+        KeyAlt l a
+
+    -- | Default matcher used when no preceding key is present.
+    Else :: Matcher l a -> KeyAlt l a
 
 -- | Take the first option from a list of table keys and matcher functions.
 -- This operation will commit to the first table key that matches. If the
 -- associated matcher fails, only that error will be propagated and the
 -- other alternatives will not be matched.
+--
+-- 'Key' returns the selected value directly. 'KeyThen' parses the selected
+-- value under its key's scope and then continues in the containing table,
+-- allowing an alternative to consume sibling keys without misattributing
+-- their errors to the selected key.
 --
 -- If no keys match, an error message is generated explaining which keys
 -- would have been accepted.
@@ -110,23 +128,50 @@ data KeyAlt l a
 -- which will fall-through as a result of any failure to the next case.
 pickKey :: [KeyAlt l a] -> ParseTable l a
 pickKey xs =
- do MkTable t <- getTable
-    foldr (f t) errCase xs
+ do table <- getTable
+    foldr (applyKeyAlt table) errCase xs
     where
-        f _ (Else m) _ = liftMatcher m
-        f t (Key k c) continue =
-            case Map.lookup k t of
-                Nothing -> continue
-                Just (_, v) ->
-                 do setTable $! MkTable (Map.delete k t)
-                    liftMatcher (inKey k (c v))
-
         errCase =
          do l <- getTableAnn
-            case xs of
+            case [k | Just k <- keyAltName <$> xs] of
                 []        -> empty -- there's nothing a user can do here
-                [Key k _] -> failTableAt l ("missing key: " ++ show (prettySimpleKey k))
-                _         -> failTableAt l ("possible keys: " ++ intercalate ", " [show (prettySimpleKey k) | Key k _ <- xs])
+                [k] -> failTableAt l ("missing key: " ++ show (prettySimpleKey k))
+                keys -> failTableAt l ("possible keys: " ++ intercalate ", " (map (show . prettySimpleKey) keys))
+
+-- | Apply one key alternative or continue searching when its key is absent.
+applyKeyAlt ::
+    Table' l ->
+    KeyAlt l a ->
+    ParseTable l a ->
+    ParseTable l a
+applyKeyAlt _ (Else matcher) _ = liftMatcher matcher
+applyKeyAlt table (Key key matchValue) continue =
+    case takeKey key table of
+        Nothing -> continue
+        Just (value, remaining) ->
+         do setTable remaining
+            liftMatcher (inKey key (matchValue value))
+applyKeyAlt table (KeyThen key matchValue continueTable) continue =
+    case takeKey key table of
+        Nothing -> continue
+        Just (value, remaining) ->
+         do setTable remaining
+            matched <- liftMatcher (inKey key (matchValue value))
+            continueTable matched
+
+-- | Remove a named key from a table and return its value and the remainder.
+takeKey :: Text -> Table' l -> Maybe (Value' l, Table' l)
+takeKey key (MkTable table) =
+    case Map.lookup key table of
+        Nothing -> Nothing
+        Just (_, value) ->
+            Just (value, MkTable (Map.delete key table))
+
+-- | Return the key selected by an alternative, if it has one.
+keyAltName :: KeyAlt l a -> Maybe Text
+keyAltName (Key key _) = Just key
+keyAltName (KeyThen key _ _) = Just key
+keyAltName (Else _) = Nothing
 
 -- | Returns the annotation of the current table being matched.
 getTableAnn :: ParseTable l l

@@ -3,6 +3,8 @@
 ## 2.0.3.0
 
 * Added `Toml.Schema.getTableAnn`.
+* Added `KeyThen` for key-selected parsing that continues in the containing
+  table.
 
 ## 2.0.2.0
 
